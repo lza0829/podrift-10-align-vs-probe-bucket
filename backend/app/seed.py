@@ -1,15 +1,23 @@
 from __future__ import annotations
-from app.db import connect, init_schema
+from app.db import connect, init_schema, tx
 from app.services.common import now_iso
+from app.services import gap as gap_svc
 
 
 def seed_if_empty() -> None:
     conn = connect()
     init_schema(conn)
-    n = conn.execute("SELECT COUNT(*) AS c FROM pods").fetchone()["c"]
-    if n:
+    try:
+        n = conn.execute("SELECT COUNT(*) AS c FROM pods").fetchone()["c"]
+        if n:
+            return
+        with tx(conn):
+            _seed(conn)
+    finally:
         conn.close()
-        return
+
+
+def _seed(conn) -> None:
     ts = now_iso()
     conn.execute(
         "INSERT INTO images(name, tag, pull_state, layers_done, layers_total, ready_at) VALUES (?,?,?,?,?,?)",
@@ -45,11 +53,18 @@ def seed_if_empty() -> None:
     )
     conn.execute(
         "INSERT INTO settings(key, value) VALUES (?,?)",
-        ("probe_fail_threshold", "3"),
+        (gap_svc.THRESHOLD_KEY, str(gap_svc.DEFAULT_THRESHOLD)),
+    )
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?,?)",
+        (gap_svc.SOURCE_KEY, gap_svc.DEFAULT_SOURCE),
+    )
+    # 物化桶从连击真值起步，避免种子即双账。
+    conn.execute(
+        "UPDATE probe_gap_bucket SET gap_count=?, bucket_version=0, refreshed_at=?, refreshed_by=? WHERE id=1",
+        (gap_svc.streak_gap_count(conn, gap_svc.DEFAULT_THRESHOLD), ts, "种子"),
     )
     conn.execute(
         "INSERT INTO events(kind, ref, detail, at) VALUES (?,?,?,?)",
         ("种子", "系统", "舱隙底座初始化", ts),
     )
-    conn.commit()
-    conn.close()

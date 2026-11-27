@@ -3,7 +3,14 @@ const j = async (url, opt) => {
     headers: { "Content-Type": "application/json" },
     ...opt,
   });
-  return r.json();
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(body.detail || `HTTP ${r.status}`);
+    err.status = r.status;
+    err.body = body;
+    throw err;
+  }
+  return body;
 };
 
 export const api = {
@@ -14,11 +21,24 @@ export const api = {
   orders: () => j("/api/启停单"),
   createOrder: (body) => j("/api/启停单", { method: "POST", body: JSON.stringify(body) }),
   probes: () => j("/api/探针"),
+  // 写入只送 fail_streak，颜色由服务端按阈值推导（红=连击≥阈值）。
   setProbe: (podId, body) => j(`/api/探针/${podId}`, { method: "POST", body: JSON.stringify(body) }),
   quota: () => j("/api/配额"),
   policy: () => j("/api/重启策"),
   setPolicy: (body) => j("/api/重启策", { method: "POST", body: JSON.stringify(body) }),
   align: () => j("/api/对读"),
+  gap: () => j("/api/对读/缺口"),
+  setGapSource: (source) => j("/api/对读/真源", { method: "POST", body: JSON.stringify({ source }) }),
+  manualBucket: (gap_count, expected_version) =>
+    j("/api/对读/缺口桶/手改", {
+      method: "POST",
+      body: JSON.stringify({ gap_count, expected_version }),
+    }),
+  reconcileBucket: (expected_version) =>
+    j("/api/对读/缺口桶/纠偏", {
+      method: "POST",
+      body: JSON.stringify({ expected_version }),
+    }),
   settings: () => j("/api/舱规"),
   events: () => j("/api/事件"),
 };

@@ -154,6 +154,21 @@ th { color: var(--muted); font-weight: 600; font-size: 0.75rem; letter-spacing: 
 .tag.warn { background: rgba(230, 180, 34, 0.15); color: var(--yellow); }
 
 .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.6rem; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.ok-text { color: var(--ok); }
+.bad-text { color: var(--bad); }
+.bad-note { border-left: 3px solid var(--bad); color: var(--bad); }
+.inp {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 2px;
+  width: 9rem;
+}
 .stat-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

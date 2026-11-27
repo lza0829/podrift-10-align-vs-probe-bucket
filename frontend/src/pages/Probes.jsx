@@ -3,14 +3,25 @@ import { api } from "../api";
 
 export default function Probes() {
   const [rows, setRows] = useState([]);
+  const [err, setErr] = useState("");
   const load = () => api.probes().then(setRows);
   useEffect(() => { load(); }, []);
+
+  // 只改连击；颜色由服务端按阈值推导，前端不再自说自话地置色。
+  const bump = (r, next) => {
+    setErr("");
+    api.setProbe(r.pod_id, { fail_streak: next })
+      .then(load)
+      .catch((e) => { setErr(e.message); load(); });
+  };
+
   return (
     <>
       <div className="hero">
         <h1>探针灯</h1>
-        <p>健康探针红绿与连续失败次数。红灯是否允许算「起成」由题面定臂。</p>
+        <p>健康探针红绿与连续失败次数。红色由「连击 ≥ 阈值」推导；灯色不单独写，避免与缺口家数分账。</p>
       </div>
+      {err && <div className="panel bad-note">{err}</div>}
       <div className="panel">
         <table>
           <thead>
@@ -24,8 +35,8 @@ export default function Probes() {
                 <td>{r.fail_streak}</td>
                 <td>{r.updated_at}</td>
                 <td>
-                  <button className="btn" onClick={() => api.setProbe(r.pod_id, { color: "绿", fail_streak: 0 }).then(load)}>置绿</button>
-                  <button className="btn" onClick={() => api.setProbe(r.pod_id, { color: "红", fail_streak: (r.fail_streak || 0) + 1 }).then(load)}>置红</button>
+                  <button className="btn" onClick={() => bump(r, 0)}>归零</button>
+                  <button className="btn" onClick={() => bump(r, (r.fail_streak || 0) + 1)}>记一次失败</button>
                 </td>
               </tr>
             ))}

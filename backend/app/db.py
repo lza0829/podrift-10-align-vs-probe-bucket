@@ -1,13 +1,16 @@
 from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
-from app.config import DB_PATH
+from app.config import db_path
 
 
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(db_path(), check_same_thread=False, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    # 手动管理事务：读走自动提交，写必须显式包 tx()，避免多语句半截落库。
+    conn.isolation_level = None
     return conn
 
 
@@ -16,15 +19,29 @@ def db():
     conn = connect()
     try:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
 
 
+@contextmanager
+def tx(conn: sqlite3.Connection):
+    """BEGIN IMMEDIATE：写事务立即抢写锁，多连接并发时按 busy_timeout 串行。
+
+    `家数推进与探针写入同笔成败` 依赖此上下文：块内任一步抛错，探针行与缺口桶一起回滚。
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
+    # WAL 只需在库初始化时设置一次；不要每次连接都设置，避免并发连接抢锁。
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS images (
@@ -87,5 +104,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
         );
+        -- 对读屏物化缺口桶（单行）。gap_count 是物化值，bucket_version 供并发乐观校验。
+        CREATE TABLE IF NOT EXISTS probe_gap_bucket (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          gap_count INTEGER NOT NULL,
+          bucket_version INTEGER NOT NULL DEFAULT 0,
+          refreshed_at TEXT,
+          refreshed_by TEXT
+        );
+        INSERT OR IGNORE INTO probe_gap_bucket(id, gap_count, bucket_version, refreshed_at, refreshed_by)
+          VALUES (1, 0, 0, NULL, '初始化');
         """
     )

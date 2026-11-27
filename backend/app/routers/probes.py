@@ -1,15 +1,17 @@
 from __future__ import annotations
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from app.db import db
-from app.services.common import now_iso, rows
+from app.db import db, tx
+from app.services import gap as gap_svc
+from app.services.common import rows
 
 router = APIRouter(tags=["探针灯"])
 
 
 class ProbePatch(BaseModel):
-    color: str
+    # fail_streak 是唯一的写入语义来源；color 可给可不给，给了必须与连击推导一致。
     fail_streak: int | None = None
+    color: str | None = None
 
 
 @router.get("/探针")
@@ -29,11 +31,12 @@ def list_probes():
 @router.post("/探针/{pod_id}")
 def set_probe(pod_id: int, body: ProbePatch):
     with db() as conn:
-        streak = body.fail_streak
-        if streak is None:
-            streak = 0 if body.color == "绿" else 1
-        conn.execute(
-            "UPDATE probes SET color=?, fail_streak=?, updated_at=? WHERE pod_id=?",
-            (body.color, streak, now_iso(), pod_id),
-        )
-        return {"ok": True}
+        try:
+            with tx(conn):
+                return gap_svc.apply_probe_change(
+                    conn, pod_id, fail_streak=body.fail_streak, color=body.color
+                )
+        except gap_svc.GapNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except gap_svc.GapInvalid as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
